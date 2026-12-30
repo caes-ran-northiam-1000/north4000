@@ -117,6 +117,17 @@ final class NoteStore: ObservableObject {
         save()
     }
 
+    @discardableResult
+    func importMarkdown(_ imported: [ImportedMarkdownNote]) -> Int {
+        guard !imported.isEmpty else { return 0 }
+        let newNotes = imported.map {
+            Note(title: $0.title, body: $0.body, folderID: currentFolderID)
+        }
+        notes.insert(contentsOf: newNotes, at: 0)
+        save()
+        return newNotes.count
+    }
+
     // MARK: Folders
 
     @discardableResult

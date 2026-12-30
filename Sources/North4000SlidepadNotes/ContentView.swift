@@ -1,8 +1,9 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var store: NoteStore
-    @EnvironmentObject var panel: PanelController
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("selectedTheme") private var themeRaw = AppTheme.system.rawValue
     @AppStorage("notesViewMode") private var viewModeRaw = "list"
@@ -17,59 +18,67 @@ struct ContentView: View {
     @State private var lastDeleted: [Note] = []
     @State private var showUndo = false
     @State private var undoTask: Task<Void, Never>?
+    @State private var transferMessage: String?
 
     private var theme: ThemeColors { notesTheme(themeRaw, colorScheme) }
     private var dark: Bool { notesIsDark(themeRaw, colorScheme) }
     private var isGrid: Bool { viewModeRaw == "grid" }
-    private let outerCornerRadius: CGFloat = 24
-    private let railInset: CGFloat = 6
-    private var innerCornerRadius: CGFloat { outerCornerRadius - railInset }
-    private var outerShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous)
-    }
+    private let outerRadius: CGFloat = 24
+    private let rim: CGFloat = 6
     private var innerShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: innerCornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: outerRadius - rim, style: .continuous)
     }
     /// The rail color is both the leading rail and the panel's outer frame.
     private var rail: Color { dark ? Color(white: 0.2) : Color(white: 0.72) }
 
     var body: some View {
         ZStack(alignment: .leading) {
-            outerShape.fill(rail)
+            rail
 
             HStack(spacing: 0) {
-                RailView(theme: theme, rail: rail, sidebarOpen: $sidebarOpen,
-                         onNew: createNote, onSettings: { showingSettings = true })
+                RailView(
+                    rail: rail,
+                    sidebarOpen: $sidebarOpen,
+                    onSettings: { showingSettings = true }
+                )
 
-                mainContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        LinearGradient(colors: [theme.canvasGradientStart, theme.canvasGradientEnd],
-                                     startPoint: .top, endPoint: .bottom)
-                    )
-                    .clipShape(innerShape)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(innerShape)
-            .overlay(innerShape.strokeBorder(theme.cardBorder, lineWidth: 1))
-            .padding(railInset)
+                ZStack(alignment: .leading) {
+                    mainContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            LinearGradient(colors: [theme.canvasGradientStart, theme.canvasGradientEnd],
+                                         startPoint: .top, endPoint: .bottom)
+                        )
 
-            if sidebarOpen {
-                SidebarView(theme: theme)
-                    .padding(.leading, 38)
-                    .shadow(color: .black.opacity(0.22), radius: 18, x: 6, y: 0)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                    .zIndex(2)
+                    if sidebarOpen {
+                        SidebarView(theme: theme)
+                            .shadow(color: .black.opacity(0.22), radius: 18, x: 6, y: 0)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                            .zIndex(2)
+                    }
+                }
+                .clipShape(innerShape)
+                .overlay {
+                    if previewNoteID == nil && editNoteID == nil {
+                        innerShape
+                            .strokeBorder(Color.black.opacity(dark ? 0.35 : 0.10), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding([.top, .bottom, .trailing], rim)
             }
         }
         .overlay(alignment: .bottom) { undoBar }
-        .clipShape(outerShape)
-        .overlay(outerShape.strokeBorder(rail, lineWidth: 1).allowsHitTesting(false))
         .animation(.easeInOut(duration: 0.3), value: sidebarOpen)
         .animation(.easeOut(duration: 0.25), value: showUndo)
         .preferredColorScheme(AppTheme(rawValue: themeRaw)?.colorScheme)
         .sheet(isPresented: $showingSettings) {
-            NotesSettingsView()
+            NotesSettingsView(
+                transferMessage: $transferMessage,
+                onImportFiles: chooseMarkdownFiles,
+                onImportFolder: chooseMarkdownFolder,
+                onExport: exportAllNotes
+            )
         }
         .confirmationDialog(
             "Delete \(selected.count) selected note\(selected.count == 1 ? "" : "s")?",
@@ -80,6 +89,86 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("You can undo this for a few seconds afterwards.")
+        }
+    }
+
+    private func chooseMarkdownFiles() {
+        let picker = NSOpenPanel()
+        picker.title = "Import Markdown Files"
+        picker.prompt = "Import"
+        picker.allowedContentTypes = [
+            UTType(filenameExtension: "md") ?? .plainText,
+            UTType(filenameExtension: "markdown") ?? .plainText,
+            UTType(filenameExtension: "mdown") ?? .plainText
+        ]
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        picker.canChooseFiles = true
+        picker.begin { response in
+            guard response == .OK else { return }
+            importMarkdown(from: picker.urls)
+        }
+    }
+
+    private func chooseMarkdownFolder() {
+        let picker = NSOpenPanel()
+        picker.title = "Import Markdown Folder"
+        picker.prompt = "Import"
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.begin { response in
+            guard response == .OK else { return }
+            importMarkdown(from: picker.urls)
+        }
+    }
+
+    private func importMarkdown(from locations: [URL]) {
+        Task { @MainActor in
+            do {
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    try MarkdownNoteTransfer.importMarkdown(from: locations)
+                }.value
+                let count = store.importMarkdown(imported)
+                transferMessage = "Imported \(count) Markdown notes into \(store.currentFolder?.name ?? "the current folder")."
+            } catch {
+                transferMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportAllNotes() {
+        guard !store.notes.isEmpty else {
+            transferMessage = "There are no notes to export."
+            return
+        }
+
+        let folderNames = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
+        let notes = store.notes.map {
+            ExportedMarkdownNote(
+                folderID: $0.folderID,
+                folderName: folderNames[$0.folderID] ?? "Unfiled",
+                title: $0.displayTitle,
+                body: $0.body
+            )
+        }
+        let saver = NSSavePanel()
+        saver.title = "Export All Notes"
+        saver.prompt = "Export"
+        saver.nameFieldStringValue = "North4000 Notes.zip"
+        saver.allowedContentTypes = [.zip]
+        saver.begin { response in
+            guard response == .OK, let destination = saver.url else { return }
+            Task { @MainActor in
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try MarkdownNoteTransfer.exportZip(notes: notes, to: destination)
+                    }.value
+                    transferMessage = "Exported \(notes.count) notes to \(destination.lastPathComponent)."
+                } catch {
+                    transferMessage = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -166,9 +255,9 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(theme.cardBackground)
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.cardBorder, lineWidth: 1))
             )
         }
         .buttonStyle(.plain)
@@ -186,16 +275,16 @@ struct ContentView: View {
                         .foregroundStyle(viewModeRaw == mode ? theme.primaryText : theme.tertiaryText)
                         .frame(width: 34, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 9)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(viewModeRaw == mode ? theme.cardHover : Color.clear)
                         )
                 }
                 .buttonStyle(.plain)
-                .help(mode == "list" ? "List view" : "Grid view (4 × 4)")
+                .help(mode == "list" ? "List view" : "Grid view (2 × 2)")
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 12).fill(theme.cardBackground))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.cardBackground))
     }
 
     // MARK: Action bar (create / delete flow)
@@ -228,7 +317,7 @@ struct ContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(
-                        RoundedRectangle(cornerRadius: 11)
+                        Capsule()
                             .fill(LinearGradient(colors: [theme.accentGradientStart, theme.accentGradientEnd],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                     )
@@ -252,7 +341,7 @@ struct ContentView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .frame(minWidth: 90, maxWidth: 200)
-        .background(RoundedRectangle(cornerRadius: 11).fill(theme.inputBackground))
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.inputBackground))
     }
 
     private func chip(_ label: String, icon: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
@@ -265,9 +354,9 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 11)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(theme.cardBackground)
-                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.cardBorder, lineWidth: 1))
             )
         }
         .buttonStyle(.plain)
@@ -297,8 +386,6 @@ struct ContentView: View {
         return ScrollView(showsIndicators: false) {
             if isGrid {
                 LazyVGrid(columns: [
-                    GridItem(.flexible(), spacing: 12),
-                    GridItem(.flexible(), spacing: 12),
                     GridItem(.flexible(), spacing: 12),
                     GridItem(.flexible(), spacing: 12)
                 ], spacing: 12) {
@@ -350,7 +437,7 @@ struct ContentView: View {
             .background(
                 Capsule()
                     .fill(theme.cardHover)
-                    .overlay(Capsule().stroke(theme.cardBorder, lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(theme.cardBorder, lineWidth: 1))
             )
             .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
             .padding(.bottom, 18)
@@ -403,10 +490,8 @@ struct ContentView: View {
 // MARK: - Left rail
 
 struct RailView: View {
-    let theme: ThemeColors
     let rail: Color
     @Binding var sidebarOpen: Bool
-    var onNew: () -> Void
     var onSettings: () -> Void
     @EnvironmentObject var panel: PanelController
 
@@ -433,32 +518,27 @@ struct RailView: View {
             .frame(width: 26, height: 26)
             .help("All changes are saved")
 
-            iconButton("ellipsis", help: "Menu") {}
-
-            Spacer()
-
             iconButton(panel.isPinned ? "pin.fill" : "pin", help: "Pin the panel", active: panel.isPinned) {
                 panel.isPinned.toggle()
             }
             iconButton("gearshape.fill", help: "Settings") { onSettings() }
-            iconButton("plus", help: "New note (⌘N)", prominent: true) { onNew() }
         }
         .padding(.vertical, 16)
-        .frame(width: 32)
-        .frame(maxHeight: .infinity)
+        .frame(width: 38)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(rail)
     }
 
-    private func iconButton(_ name: String, help: String, active: Bool = false, prominent: Bool = false,
+    private func iconButton(_ name: String, help: String, active: Bool = false,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(prominent ? Color.white : Color.primary.opacity(0.8))
+                .foregroundStyle(Color.primary.opacity(0.8))
                 .frame(width: 26, height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(prominent ? theme.accent : (active ? Color.primary.opacity(0.14) : Color.clear))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(active ? Color.primary.opacity(0.14) : Color.clear)
                 )
         }
         .buttonStyle(.plain)
@@ -496,7 +576,7 @@ struct SidebarView: View {
                     .appFont(14)
                     .foregroundStyle(theme.primaryText)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.inputBackground))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.inputBackground))
                     .onSubmit { createFolder() }
             }
 
@@ -554,7 +634,7 @@ struct SidebarView: View {
             .foregroundStyle(active ? theme.primaryText : theme.secondaryText)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(active ? theme.cardHover : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(active ? theme.cardHover : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

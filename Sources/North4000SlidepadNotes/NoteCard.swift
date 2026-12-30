@@ -48,17 +48,18 @@ struct NoteCard: View {
                 .allowsHitTesting(false)
                 .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
 
-            HStack(spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(note.updatedAt.formatted(date: .abbreviated, time: .shortened))
                     .appFont(10)
                     .foregroundStyle(theme.tertiaryText)
-                Spacer(minLength: 2)
-                cardButton("pin", help: note.isPinned ? "Unpin" : "Pin", color: theme.secondaryText) {
-                    store.update(note.id, pinned: !note.isPinned)
+                HStack(spacing: 3) {
+                    cardButton(note.isPinned ? "Unpin" : "Pin", color: theme.secondaryText) {
+                        store.update(note.id, pinned: !note.isPinned)
+                    }
+                    cardButton("Preview", color: theme.secondaryText, action: onPreview)
+                    cardButton("Edit", color: theme.secondaryText, action: onEdit)
+                    cardButton("Delete", color: theme.danger, action: onDelete)
                 }
-                cardButton("eye", help: "Preview", color: theme.secondaryText, action: onPreview)
-                cardButton("pencil", help: "Edit", color: theme.secondaryText, action: onEdit)
-                cardButton("trash", help: "Delete", color: theme.danger, action: onDelete)
             }
         }
         .padding(12)
@@ -86,15 +87,15 @@ struct NoteCard: View {
         }
     }
 
-    private func cardButton(_ icon: String, help: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func cardButton(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
+            Text(title)
+                .appFont(9, .semibold)
                 .foregroundStyle(color)
-                .frame(width: 24, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                .padding(.horizontal, 3)
+                .padding(.vertical, 5)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .help(title)
     }
 }

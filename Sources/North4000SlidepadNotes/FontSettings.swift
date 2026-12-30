@@ -87,6 +87,7 @@ struct FontSettingsSection: View {
     let theme: ThemeColors
     @AppStorage("fontFamily") private var family = ""
     @AppStorage("fontFace") private var face = ""
+    @AppStorage("markdownFontSize") private var fontSize = 15.0
     @State private var showList = false
     @State private var search = ""
 
@@ -113,8 +114,8 @@ struct FontSettingsSection: View {
                         .foregroundStyle(theme.secondaryText)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 9).fill(theme.inputBackground)
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.inputBorder, lineWidth: 1)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.inputBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.inputBorder, lineWidth: 1)))
             }
             .buttonStyle(.plain)
 
@@ -155,14 +156,22 @@ struct FontSettingsSection: View {
                 .foregroundStyle(theme.secondaryText)
                 .lineLimit(2)
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Markdown preview size: \(Int(fontSize)) pt")
+                    .appFont(12)
+                    .foregroundStyle(theme.secondaryText)
+                Slider(value: $fontSize, in: 11...24, step: 1)
+                    .accessibilityLabel("Markdown preview text size")
+            }
+
             Text("A fixed variant is used for all text, so bold and regular look the same. Automatic keeps headings bold.")
                 .appFont(11)
                 .foregroundStyle(theme.tertiaryText)
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 14).fill(theme.cardBackground)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.cardBorder, lineWidth: 1))
+            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(theme.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(theme.cardBorder, lineWidth: 1))
         )
     }
 

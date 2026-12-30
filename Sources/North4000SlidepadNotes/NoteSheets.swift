@@ -52,11 +52,6 @@ struct InPanelPreview: View {
                 MarkdownWebView(markdown: note.body, dark: dark, fontSize: fontSize)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(18)
-                    .background(RoundedRectangle(cornerRadius: 18).fill(theme.cardBackground))
-
-                Text("Updated \(note.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .appFont(11)
-                    .foregroundStyle(theme.tertiaryText)
             } else {
                 Text("This note no longer exists.")
                     .appFont(15)
@@ -114,28 +109,29 @@ struct InPanelEditor: View {
                 Spacer()
             }
 
+            HStack(spacing: 14) {
+                paneLabel("MARKDOWN", theme)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                paneLabel("PREVIEW", theme)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
-                    paneLabel("MARKDOWN", theme)
                     TextEditor(text: $text)
                         .font(.system(size: fontSize - 1, design: .monospaced))
                         .foregroundStyle(theme.primaryText)
                         .scrollContentBackground(.hidden)
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(theme.cardBackground))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    paneLabel("PREVIEW", theme)
                     MarkdownWebView(markdown: previewText, dark: dark, fontSize: fontSize)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(theme.cardBackground))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxHeight: .infinity)
-
-            Text("\(wordCount) words · saved automatically")
-                .appFont(11)
-                .foregroundStyle(theme.tertiaryText)
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -356,76 +352,246 @@ struct NotesSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("panelWidth") private var panelWidth: Double = 460
-    @AppStorage("markdownFontSize") private var fontSize: Double = 15
     @AppStorage("selectedTheme") private var themeRaw = AppTheme.system.rawValue
+    @AppStorage("panelEdge") private var panelEdge = "right"
+    @AppStorage("hoverToOpen") private var hoverToOpen = true
+    @AppStorage("hotkeyEnabled") private var hotkeyEnabled = true
+
+    @Binding var transferMessage: String?
+    let onImportFiles: () -> Void
+    let onImportFolder: () -> Void
+    let onExport: () -> Void
 
     var body: some View {
         let theme = notesTheme(themeRaw, colorScheme)
 
-        VStack(alignment: .leading, spacing: 24) {
-            HStack {
-                Text("Settings")
-                    .appFont(24, .bold)
-                    .foregroundStyle(theme.primaryText)
-                Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-
-            section("Panel width", theme) {
-                HStack {
-                    Text("\(Int(panelWidth)) pt")
-                        .appFont(15, .semibold)
-                        .foregroundStyle(theme.primaryText)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Settings")
+                            .appFont(30, .light)
+                            .foregroundStyle(theme.primaryText)
+                        Text("Customize your experience")
+                            .appFont(14)
+                            .foregroundStyle(theme.secondaryText)
+                    }
                     Spacer()
-                    Button("Reset") { panelWidth = 460 }
-                        .buttonStyle(.bordered)
+                    Button("Done") { dismiss() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
                 }
-                Slider(value: $panelWidth, in: 420...1200, step: 10)
-                HStack {
-                    Text("420 pt").appFont(11).foregroundStyle(theme.tertiaryText)
-                    Spacer()
-                    Text("1200 pt").appFont(11).foregroundStyle(theme.tertiaryText)
-                }
-            }
 
-            section("Text size", theme) {
-                HStack {
-                    Text("\(Int(fontSize)) pt")
-                        .appFont(15, .semibold)
-                        .foregroundStyle(theme.primaryText)
-                    Spacer()
-                }
-                Slider(value: $fontSize, in: 11...24, step: 1)
-            }
-
-            section("Theme", theme) {
-                Picker("Theme", selection: $themeRaw) {
-                    ForEach(AppTheme.allCases) { option in
-                        Text(option.displayName).tag(option.rawValue)
+                settingsCard("Appearance", theme: theme) {
+                    VStack(spacing: 8) {
+                        ForEach(AppTheme.allCases) { option in
+                            appearanceRow(option, theme: theme)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
 
-            Spacer(minLength: 0)
+                FontSettingsSection(theme: theme)
+
+                settingsCard("Side Panel", theme: theme) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 12) {
+                            Text("Screen edge")
+                                .appFont(13, .semibold)
+                                .foregroundStyle(theme.primaryText)
+                            Picker("Screen edge", selection: $panelEdge) {
+                                Text("Right").tag("right")
+                                Text("Left").tag("left")
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
+
+                        Toggle("Open when pointer touches the edge", isOn: $hoverToOpen)
+                            .appFont(13, .medium)
+                            .tint(theme.accent)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Width: \(Int(panelWidth)) pt")
+                                .appFont(12)
+                                .foregroundStyle(theme.secondaryText)
+                            Slider(value: $panelWidth, in: 420...1200, step: 10)
+                                .accessibilityLabel("Panel width")
+                            HStack {
+                                Text("420 pt")
+                                Spacer()
+                                Text("1200 pt")
+                            }
+                            .appFont(10)
+                            .foregroundStyle(theme.tertiaryText)
+                        }
+
+                        Toggle("Open with shortcut (⌃⌥Space)", isOn: $hotkeyEnabled)
+                            .appFont(13, .medium)
+                            .tint(theme.accent)
+
+                        Text("The menu bar icon always works. Esc or clicking another app closes the panel.")
+                            .appFont(12)
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                }
+
+                settingsCard("About", theme: theme) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        aboutRow("App Name", value: "North4000 Slidepad Notes", theme: theme)
+                        aboutRow("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0", theme: theme)
+                        aboutRow("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.north4000.slidepadnotes", theme: theme)
+
+                        Divider().overlay(theme.cardBorder)
+
+                        Text("Data")
+                            .appFont(13, .semibold)
+                            .foregroundStyle(theme.primaryText)
+                        HStack(spacing: 10) {
+                            Button(action: onExport) {
+                                Label("Export notes as ZIP…", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.bordered)
+
+                            Menu {
+                                Button(action: onImportFiles) {
+                                    Label("Import Markdown files…", systemImage: "doc.badge.plus")
+                                }
+                                Button(action: onImportFolder) {
+                                    Label("Import Markdown folder…", systemImage: "folder.badge.plus")
+                                }
+                            } label: {
+                                Label("Import Markdown…", systemImage: "square.and.arrow.down")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(theme.cardBackground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .strokeBorder(theme.cardBorder, lineWidth: 1)
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(22)
         }
-        .padding(24)
-        .frame(width: 480, height: 480)
+        .frame(width: 560, height: 780)
         .background(theme.canvas)
+        .preferredColorScheme(AppTheme(rawValue: themeRaw)?.colorScheme)
+        .alert(
+            "Markdown transfer",
+            isPresented: Binding(
+                get: { transferMessage != nil },
+                set: { if !$0 { transferMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { transferMessage = nil }
+        } message: {
+            Text(transferMessage ?? "")
+        }
     }
 
     @ViewBuilder
-    private func section<Content: View>(_ title: String, _ theme: ThemeColors,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased())
-                .appFont(11, .semibold)
-                .tracking(2)
-                .foregroundStyle(theme.accent)
+    private func settingsCard<Content: View>(
+        _ title: String,
+        theme: ThemeColors,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .appFont(17, .medium)
+                .foregroundStyle(theme.primaryText)
             content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(theme.cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
+    private func appearanceRow(_ option: AppTheme, theme: ThemeColors) -> some View {
+        let selected = themeRaw == option.rawValue
+        let icon: String
+        let tint: Color
+        let description: String
+        switch option {
+        case .light:
+            icon = "sun.max.fill"
+            tint = .yellow
+            description = "Always use light appearance"
+        case .dark:
+            icon = "moon.fill"
+            tint = .purple
+            description = "Always use dark appearance"
+        case .system:
+            icon = "circle.lefthalf.filled"
+            tint = .blue
+            description = "Follow system appearance"
+        }
+
+        return Button {
+            themeRaw = option.rawValue
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 42, height: 42)
+                    .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.displayName)
+                        .appFont(14, .medium)
+                        .foregroundStyle(theme.primaryText)
+                    Text(description)
+                        .appFont(12)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(theme.accent, in: Circle())
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(selected ? theme.cardHover : Color.clear)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(selected ? theme.accent : theme.cardBorder,
+                                          lineWidth: selected ? 2 : 1)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func aboutRow(_ title: String, value: String, theme: ThemeColors) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .appFont(12)
+                .foregroundStyle(theme.secondaryText)
+            Spacer(minLength: 12)
+            Text(value)
+                .appFont(12)
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(1)
+                .textSelection(.enabled)
         }
     }
 }

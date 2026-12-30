@@ -164,12 +164,13 @@ final class PanelController: ObservableObject {
         panel.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKey()
-        NSAnimationContext.runAnimationGroup { ctx in
+        NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(f.shown, display: true)
-        }
-        panel.invalidateShadow()
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in self?.panel.invalidateShadow() }
+        })
     }
 
     func hide(restoreFocus: Bool) {
@@ -184,6 +185,7 @@ final class PanelController: ObservableObject {
             Task { @MainActor in
                 guard let self, !self.isShown else { return }
                 self.panel.orderOut(nil)
+                self.panel.invalidateShadow()
                 if restoreFocus { self.previousApp?.activate() }
             }
         })
@@ -197,14 +199,16 @@ final class PanelController: ObservableObject {
 
     private func frames(for screen: NSScreen) -> (shown: NSRect, hidden: NSRect) {
         let vf = screen.visibleFrame
-        let width = min(CGFloat(UserDefaults.standard.double(forKey: "panelWidth")), vf.width - 16)
         let inset: CGFloat = 8
+        let maxWidth = max(1, vf.width - inset * 2)
+        let minWidth = min(420, maxWidth)
+        let width = min(max(CGFloat(UserDefaults.standard.double(forKey: "panelWidth")), minWidth), maxWidth)
         let height = vf.height - inset * 2
         let y = vf.minY + inset
         let shownX = edgeIsRight ? vf.maxX - width - inset : vf.minX + inset
         let hiddenX = edgeIsRight ? screen.frame.maxX + 24 : screen.frame.minX - width - 24
-        return (NSRect(x: shownX, y: y, width: width, height: height),
-                NSRect(x: hiddenX, y: y, width: width, height: height))
+        return (NSRect(x: shownX, y: y, width: width, height: height).integral,
+                NSRect(x: hiddenX, y: y, width: width, height: height).integral)
     }
 
     private func screenAt(_ p: NSPoint) -> NSScreen? {
